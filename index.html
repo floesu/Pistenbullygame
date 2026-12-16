@@ -145,6 +145,7 @@ button,input,select{font:inherit;color:inherit}
 .foot{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding-top:12px;border-top:1px solid var(--frost-edge)}
 body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:none}
 #dash.notools .tool{display:none}
+.vol{display:inline-flex;align-items:center;gap:8px}.vol input{width:120px;accent-color:var(--pole)}
 .foot .grow{flex:1;font-size:12.5px;color:var(--ink-soft)}
 .btn.big{padding:10px 22px;font:800 22px/1 var(--display);letter-spacing:.04em;text-transform:uppercase;background:var(--pole);border-color:var(--pole)}
 .grade{font:800 96px/0.9 var(--display);margin:6px 0 0}
@@ -180,6 +181,7 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
     </div>
     <div class="foot">
       <label><input type="checkbox" id="m-sound" checked> Ton</label>
+      <label class="vol">Lautstärke <input type="range" id="m-vol" min="0" max="100" value="80"></label>
       <span class="grow" id="m-save"></span>
       <button class="btn big" id="m-start" type="button">Losfahren</button>
     </div>
@@ -194,6 +196,7 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
       <button class="btn ghost" id="p-finish" type="button">Auftrag abgeben und bewerten</button>
       <button class="btn ghost" id="p-menu" type="button">Zurück zum Menü</button>
       <label><input type="checkbox" id="p-sound" checked> Ton</label>
+      <label class="vol">Lautstärke <input type="range" id="p-vol" min="0" max="100" value="80"></label>
     </div>
   </div>
 </div>
@@ -279,7 +282,8 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
   <span><kbd>N</kbd> Ton</span>
   <span><kbd>Esc</kbd> Pause</span>
   <span><kbd>1</kbd> <kbd>2</kbd> Schnee-Profil</span>
-  <span>Maus ziehen: umsehen, Rad: Abstand</span>
+  <span>Rechte Maustaste halten und ziehen: Schild heben, senken, schwenken (mit Umschalttaste neigen)</span>
+  <span>Linke Maustaste ziehen: umsehen, Rad: Abstand</span>
 </div>
 <div id="pad" class="panel" role="status"></div>
 <div id="credit">Gelände: swisstopo (swissALTI3D) · Pisten, Bahnen, Wald, Gebäude: © OpenStreetMap-Mitwirkende</div>
@@ -781,6 +785,7 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
     this.x = o.x || 0; this.z = o.z || 0; this.heading = o.heading || 0;
     this.v = 0; this.y = 0; this.pitch = 0; this.roll = 0;
     this.bladeLift = 0.3;        // m ueber Raupenebene (negativ = graben)
+    this.liftRate = 1.1;         // m/s, Heben und Senken des Schilds
     this.bladeYaw = 0;           // rad, Schild schwenken
     this.bladeTilt = 0;          // rad, Schild neigen (positiv = linkes Ende hoch)
     this.tillerDown = false;
@@ -854,7 +859,7 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
     f.recenter(this.x, this.z);
     if (!this._init) this._pose(f, dt);
     // Schild bewegen
-    this.bladeLift += inp.lift * 0.55 * dt;
+    this.bladeLift += inp.lift * this.liftRate * dt;
     if (this.bladeLift > this.liftMax) this.bladeLift = this.liftMax; if (this.bladeLift < this.liftMin) this.bladeLift = this.liftMin;
     this.bladeYaw += inp.yaw * 0.6 * dt;
     if (this.bladeYaw > this.yawMax) this.bladeYaw = this.yawMax; if (this.bladeYaw < -this.yawMax) this.bladeYaw = -this.yawMax;
@@ -2034,9 +2039,31 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
   window.addEventListener('keyup', function (e) { keys[e.code] = false; });
   window.addEventListener('blur', function () { keys = {}; });
   var drag = null;
-  canvas.addEventListener('pointerdown', function (e) { canvas.focus(); drag = { x: e.clientX, y: e.clientY }; try { canvas.setPointerCapture(e.pointerId); } catch (err) {} });
-  canvas.addEventListener('pointermove', function (e) { if (!drag) return; orbYaw -= (e.clientX - drag.x) * 0.006; orbPitch += (e.clientY - drag.y) * 0.004; orbPitch = Math.max(-0.35, Math.min(0.95, orbPitch)); drag.x = e.clientX; drag.y = e.clientY; });
-  canvas.addEventListener('pointerup', function () { drag = null; });
+  // Linke Maustaste: umsehen. Rechte Maustaste halten: Schild wie mit einem Steuerhebel fuehren
+  // (hoch/runter = heben/senken, links/rechts = schwenken, mit Umschalttaste = neigen).
+  var bladeDrag = null, mouseHyd = 0;
+  canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  canvas.addEventListener('pointerdown', function (e) {
+    canvas.focus(); var p = { x: e.clientX, y: e.clientY };
+    if (e.button === 2) bladeDrag = p; else if (e.button === 0) drag = p;
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  });
+  canvas.addEventListener('pointermove', function (e) {
+    var dx, dy;
+    if (bladeDrag) {
+      dx = e.clientX - bladeDrag.x; dy = e.clientY - bladeDrag.y; bladeDrag.x = e.clientX; bladeDrag.y = e.clientY;
+      var g = groomer;
+      if (g && game.mode === 'play' && !g.noTools && g.engineOn) {
+        started = true; mouseHyd = 0.18;
+        g.bladeLift = Math.max(g.liftMin, Math.min(g.liftMax, g.bladeLift - dy * 0.005));
+        if (e.shiftKey) g.bladeTilt = Math.max(-g.tiltMax, Math.min(g.tiltMax, g.bladeTilt - dx * 0.0015));
+        else g.bladeYaw = Math.max(-g.yawMax, Math.min(g.yawMax, g.bladeYaw - dx * 0.0025));
+      }
+    }
+    if (drag) { dx = e.clientX - drag.x; dy = e.clientY - drag.y; orbYaw -= dx * 0.006; orbPitch += dy * 0.004; orbPitch = Math.max(-0.35, Math.min(0.95, orbPitch)); drag.x = e.clientX; drag.y = e.clientY; }
+  });
+  function endDrag(e) { if (e.button === 2) bladeDrag = null; else if (e.button === 0) drag = null; if (e.type !== 'pointerup') { drag = null; bladeDrag = null; } }
+  canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
   canvas.addEventListener('pointercancel', function () { drag = null; });
   canvas.addEventListener('wheel', function (e) { e.preventDefault(); zoom = Math.max(0.45, Math.min(16, zoom * (e.deltaY > 0 ? 1.1 : 0.91))); }, { passive: false });
 
@@ -2236,7 +2263,7 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
 
   // ---- Speichern im Browser ------------------------------------------------------
   var SAVEKEY = 'pistendienst-titlis-v1', saveOk = true;
-  var save = { best: {}, machine: 'firn', place: 'titlis', sound: true, km: 0, jobs: 0 };
+  var save = { best: {}, machine: 'firn', place: 'titlis', sound: true, vol: 0.8, km: 0, jobs: 0 };
   function loadSave() {
     try {
       var s = JSON.parse(localStorage.getItem(SAVEKEY) || 'null');
@@ -2245,6 +2272,7 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
         if (typeof s.machine === 'string') save.machine = s.machine;
         if (s.place === 'ueb' || s.place === 'titlis') save.place = s.place;
         if (typeof s.sound === 'boolean') save.sound = s.sound;
+        if (typeof s.vol === 'number' && s.vol >= 0 && s.vol <= 1) save.vol = s.vol;
         if (typeof s.km === 'number') save.km = s.km;
         if (typeof s.jobs === 'number') save.jobs = s.jobs;
       }
@@ -2727,7 +2755,7 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
     });
     fillMachines('m-machines', sel.machine, function (id) { sel.machine = id; fillMenu(); });
     $('m-save').textContent = saveOk ? 'Bestnoten und die letzte Maschine werden in diesem Browser gespeichert.' + (save.jobs ? ' Bisher ' + save.jobs + (save.jobs === 1 ? ' Auftrag, ' : ' Aufträge, ') + save.km.toFixed(1).replace('.', ',') + ' km.' : '') : 'Speichern ist in diesem Browser nicht möglich. Bestnoten gelten nur bis zum Schliessen der Seite.';
-    $('m-sound').checked = save.sound; $('p-sound').checked = save.sound;
+    $('m-sound').checked = save.sound; $('p-sound').checked = save.sound; $('m-vol').value = Math.round(save.vol * 100); $('p-vol').value = Math.round(save.vol * 100);
   }
   function openMenu() { clearMission(); $('job').hidden = true; fillMenu(); setMode('menu'); }
   $('pl-titlis').addEventListener('click', function () { game.sel.place = 'titlis'; fillMenu(); });
@@ -2742,6 +2770,8 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
   function setSound(on) { save.sound = on; storeSave(); $('m-sound').checked = on; $('p-sound').checked = on; if (on) initAudio(); if (audio) { if (on && game.mode === 'play') audio.ctx.resume(); else audio.ctx.suspend(); } }
   $('m-sound').addEventListener('change', function (e) { setSound(e.target.checked); });
   $('p-sound').addEventListener('change', function (e) { setSound(e.target.checked); });
+  function setVol(e) { save.vol = Math.max(0, Math.min(1, e.target.value / 100)); $('m-vol').value = e.target.value; $('p-vol').value = e.target.value; storeSave(); }
+  $('m-vol').addEventListener('input', setVol); $('p-vol').addEventListener('input', setVol);
   window.addEventListener('keydown', function (e) {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.code === 'Escape') { if (game.mode === 'play') { $('p-finish').hidden = !game.mission; setMode('pause'); } else if (game.mode === 'pause') setMode('play'); else if (game.mode === 'garage') leaveGarage(); return; }
@@ -2755,39 +2785,110 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
     else if (e.code === 'Enter' || e.code === 'NumpadEnter') { if (game.mission) finishMission(); }
   });
 
-  // ---- Ton: Motor, Fraese, Schild, Winde, Rueckfahrwarner -------------------------
-  var audio = null, rpm = 0.25, beepT = 0;
+  // ---- Ton ------------------------------------------------------------------------
+  // Diesel: Obertonreihe ueber dem Arbeitsspiel (zwei Umdrehungen), die Zuendordnungen der sechs Zylinder betont, die Ordnungen
+  // dazwischen schwach und unregelmaessig (das macht das Nageln). Dazu Verbrennungsrauschen im Zuendtakt, Turbo, Hydrostat,
+  // Raupenstollen, Fraese, Schild, Hydraulik, Winde und Rueckfahrwarner. In der Kabine klingt alles gedaempft.
+  function buildSound(ctx) {
+    var S = { ctx: ctx }, i;
+    var out = ctx.createGain(); out.gain.value = 0.8;
+    var comp = ctx.createDynamicsCompressor(); comp.threshold.value = -15; comp.knee.value = 10; comp.ratio.value = 5; comp.attack.value = 0.004; comp.release.value = 0.2;
+    var cab = ctx.createBiquadFilter(); cab.type = 'lowpass'; cab.frequency.value = 16000; cab.Q.value = 0.5;
+    var bus = ctx.createGain(); bus.connect(cab); cab.connect(comp); comp.connect(out); out.connect(ctx.destination);
+    var nb = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate), nd = nb.getChannelData(0), seed = 12345;
+    for (i = 0; i < nd.length; i++) { seed = (seed * 1664525 + 1013904223) >>> 0; nd[i] = seed / 2147483648 - 1; }
+    function noise(rate) { var s = ctx.createBufferSource(); s.buffer = nb; s.loop = true; s.playbackRate.value = rate || 1; s.start(0); return s; }
+    function filt(type, f, q, db) { var b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q == null ? 0.7 : q; if (db != null) b.gain.value = db; return b; }
+    function gain(v) { var g = ctx.createGain(); g.gain.value = v; return g; }
+    function chain() { for (var j = 0; j < arguments.length - 1; j++) arguments[j].connect(arguments[j + 1]); return arguments[arguments.length - 1]; }
+    function wave(n, fn) { var re = new Float32Array(n + 1), im = new Float32Array(n + 1), r = 7; for (var q = 1; q <= n; q++) { r = (r * 16807) % 2147483647; var a = fn(q, r / 2147483647); re[q] = a[0]; im[q] = a[1]; } return ctx.createPeriodicWave(re, im); }
+    function osc(w, f) { var o = ctx.createOscillator(); if (typeof w === 'string') o.type = w; else o.setPeriodicWave(w); o.frequency.value = f; o.start(0); return o; }
+    function soft() { var sh = ctx.createWaveShaper(), c = new Float32Array(513); for (var q = 0; q < 513; q++) c[q] = Math.tanh((q / 256 - 1) * 2.2); sh.curve = c; sh.oversample = '2x'; return sh; }
+    function pulsed(src, f1, f2, target) { var g = gain(0), m = gain(0); src.connect(m); m.connect(g.gain); chain(f1, f2 || g, g); if (f2) f2.connect(g); g.connect(target); return { g: g, m: m }; }
+    var pulse = wave(10, function () { return [1, 0]; });                          // schmale Impulse: Zuendtakt und Raupenstollen
+
+    // Dieselmotor
+    var dieselW = wave(120, function (q, rnd) {
+      var o = q / 6, a, ph;
+      if (q < 3) return [0, 0];
+      if (q % 6 === 0) { a = 1 / Math.pow(o, 0.88); ph = 0; }
+      else if (q % 3 === 0) { a = 0.42 / Math.pow(o, 0.9); ph = rnd * 6.283; }
+      else { a = (0.07 + 0.16 * rnd) / Math.pow(Math.max(o, 0.6), 0.7); ph = rnd * 97.1; }
+      return [a * Math.sin(ph), a * Math.cos(ph)];
+    });
+    S.dOsc = osc(dieselW, 1); S.dDrive = gain(1); S.dLP = filt('lowpass', 700, 0.6); S.dGain = gain(0);
+    chain(S.dOsc, S.dDrive, soft(), filt('highpass', 30), filt('peaking', 95, 1.1, 4), filt('peaking', 310, 1.4, 5), filt('peaking', 1300, 0.9, 4), S.dLP, S.dGain, bus);
+    S.fire = osc(pulse, 6);
+    var nClat = chain(noise(1), filt('bandpass', 1900, 0.7)); S.cl = { g: gain(0), m: gain(0) }; S.fire.connect(S.cl.m); S.cl.m.connect(S.cl.g.gain); chain(nClat, S.cl.g, bus);
+    var nExh = chain(noise(0.5), filt('lowpass', 190, 0.7)); S.ex = { g: gain(0), m: gain(0) }; S.fire.connect(S.ex.m); S.ex.m.connect(S.ex.g.gain); chain(nExh, S.ex.g, bus);
+    S.tOsc = osc('sine', 3200); S.tG = gain(0); chain(S.tOsc, S.tG, bus);                                   // Turbo
+    S.hissG = gain(0); chain(noise(1), filt('highpass', 5200, 0.7), S.hissG, bus);
+    S.hOsc = osc('sawtooth', 150); S.hBP = filt('bandpass', 500, 3); S.hG = gain(0); chain(S.hOsc, S.hBP, S.hG, bus);   // Hydrostat
+    // Zweitakter des Schneemobils
+    var twoW = wave(48, function (q, rnd) { var a = (q % 2 === 0 ? 1 : 0.38) / Math.pow(q, 0.75), ph = q % 2 === 0 ? 0 : rnd * 6.283; return [a * Math.sin(ph), a * Math.cos(ph)]; });
+    S.sOsc = osc(twoW, 1); S.sDrive = gain(1); S.sLP = filt('lowpass', 2500, 0.7); S.sGain = gain(0);
+    chain(S.sOsc, S.sDrive, soft(), filt('highpass', 60), filt('peaking', 1150, 1.6, 8), S.sLP, S.sGain, bus);
+    // Raupen und Schnee
+    S.trOsc = osc(pulse, 1); var nTr = chain(noise(0.8), filt('bandpass', 520, 0.8)); S.tr = { g: gain(0), m: gain(0) }; S.trOsc.connect(S.tr.m); S.tr.m.connect(S.tr.g.gain); chain(nTr, S.tr.g, bus);
+    S.crG = gain(0); chain(noise(1.3), filt('highpass', 2600, 0.5), S.crG, bus);
+    // Fraese, Schild, Hydraulik, Winde, Rueckfahrwarner
+    S.tiOsc = osc('sawtooth', 60); S.tiG = gain(0); chain(S.tiOsc, filt('lowpass', 850, 0.8), S.tiG, bus);
+    S.tiN = gain(0); chain(noise(1.1), filt('bandpass', 2300, 0.5), S.tiN, bus);
+    S.blG = gain(0); chain(noise(0.6), filt('lowpass', 420, 0.6), S.blG, bus);
+    S.blS = gain(0); chain(noise(0.9), filt('bandpass', 1100, 1.2), S.blS, bus);
+    S.hyOsc = osc('sawtooth', 430); S.hyG = gain(0); chain(S.hyOsc, filt('bandpass', 860, 2.2), S.hyG, bus);
+    S.wOsc = osc('triangle', 380); S.wG = gain(0); chain(S.wOsc, filt('lowpass', 1500), S.wG, bus);
+    S.bOsc = osc('square', 1240); S.bG = gain(0); chain(S.bOsc, filt('lowpass', 3200), S.bG, bus);
+    // leichtes Schwanken der Drehzahl
+    var lfo = osc('sine', 0.83), lg = gain(7); lfo.connect(lg); lg.connect(S.dOsc.detune); lg.connect(S.fire.detune); lg.connect(S.sOsc.detune);
+
+    // st: { sm, rpm, load, sp, v, thr, tiller, push, hyd, winchOn, winch, beep, cab, vol }
+    S.set = function (st, t) {
+      function T(p, v, tc) { p.setTargetAtTime(v, t, tc || 0.06); }
+      var sm = st.sm ? 1 : 0, run = Math.min(1, st.rpm / 500), load = st.load, sp = Math.min(1, st.sp);
+      var rn = Math.max(0, Math.min(1, sm ? (st.rpm - 1800) / 5800 : (st.rpm - 800) / 1250)), boost = load * (0.3 + 0.7 * rn);
+      T(S.dOsc.frequency, Math.max(0.4, st.rpm / 120), 0.03); T(S.sOsc.frequency, Math.max(0.4, st.rpm / 60), 0.03);
+      T(S.fire.frequency, Math.max(0.4, sm ? st.rpm / 30 : st.rpm / 20), 0.03);
+      T(S.dGain.gain, sm ? 0 : run * (0.25 + 0.17 * rn + 0.15 * load)); T(S.dDrive.gain, 0.8 + 1.5 * load + 0.4 * rn); T(S.dLP.frequency, 900 + 1000 * rn + 1900 * load, 0.1);
+      var cl = sm ? 0 : run * (0.055 + 0.035 * load + 0.02 * rn), ex = run * (sm ? 0.03 : 0.10 + 0.12 * load);
+      T(S.cl.g.gain, cl); T(S.cl.m.gain, cl * 1.8); T(S.ex.g.gain, ex); T(S.ex.m.gain, ex * 0.9);
+      T(S.tOsc.frequency, 3200 + 5200 * boost, 0.4); T(S.tG.gain, sm ? 0 : run * 0.010 * Math.pow(boost, 1.2), 0.3); T(S.hissG.gain, sm ? 0 : run * (0.004 + 0.03 * boost), 0.3);
+      var hf = 150 + 950 * sp; T(S.hOsc.frequency, hf, 0.1); T(S.hBP.frequency, hf * 3, 0.1); T(S.hG.gain, sm ? 0 : 0.035 * Math.min(1, sp * 3) * (0.4 + 0.6 * load), 0.1);
+      T(S.sGain.gain, sm ? run * (0.15 + 0.2 * rn) : 0); T(S.sDrive.gain, 0.8 + 1.4 * (st.thr || 0)); T(S.sLP.frequency, 1500 + 3500 * rn, 0.1);
+      var trk = (sm ? 0.05 : 0.14) * Math.min(1, sp * 1.6);
+      T(S.trOsc.frequency, Math.max(0.5, st.v / 0.165), 0.08); T(S.tr.g.gain, trk); T(S.tr.m.gain, trk * 1.3); T(S.crG.gain, 0.045 * Math.min(1, sp * 2));
+      var ti = st.tiller && !sm ? run : 0;
+      T(S.tiOsc.frequency, 58 + 26 * rn, 0.1); T(S.tiG.gain, ti * 0.085, 0.15); T(S.tiN.gain, ti * (0.04 + 0.13 * Math.min(1, sp * 1.5)), 0.15);
+      var push = sp > 0.02 ? Math.min(1, st.push || 0) : 0; T(S.blG.gain, push * 0.34, 0.1); T(S.blS.gain, push * 0.06, 0.1);
+      T(S.hyOsc.frequency, 380 + 160 * rn, 0.1); T(S.hyG.gain, st.hyd && !sm ? run * 0.035 : 0, 0.05);
+      T(S.wOsc.frequency, 300 + 280 * sp, 0.1); T(S.wG.gain, st.winchOn && sp > 0.03 ? 0.02 + 0.05 * Math.min(1, st.winch || 0) : 0, 0.1);
+      T(S.bG.gain, st.beep ? 0.035 : 0, 0.006);
+      T(cab.frequency, st.cab ? 900 : 16000, 0.15); T(out.gain, (st.cab ? 0.6 : 0.8) * (st.vol == null ? 1 : st.vol), 0.1);
+    };
+    return S;
+  }
+  var audio = null, rpm = 0, beepT = 0;
   function initAudio() {
     if (audio || !save.sound) return;
     var AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
-    try {
-      var ctx = new AC(), out = ctx.createGain(); out.gain.value = 0.55; out.connect(ctx.destination);
-      var nb = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), nd = nb.getChannelData(0); for (var i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
-      var noise = function () { var s = ctx.createBufferSource(); s.buffer = nb; s.loop = true; s.start(); return s; };
-      var chain = function (src, type, freq, q) { var f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q || 0.7; var g = ctx.createGain(); g.gain.value = 0; src.connect(f); f.connect(g); g.connect(out); return { f: f, g: g }; };
-      var o1 = ctx.createOscillator(); o1.type = 'sawtooth'; var o2 = ctx.createOscillator(); o2.type = 'square'; var mix = ctx.createGain(); mix.gain.value = 0.5; o1.connect(mix); o2.connect(mix); o1.start(); o2.start();
-      var eng = chain(mix, 'lowpass', 300, 1.2), rum = chain(noise(), 'lowpass', 110, 0.8), til = chain(noise(), 'bandpass', 1500, 0.9), bld = chain(noise(), 'lowpass', 520, 0.6);
-      var ow = ctx.createOscillator(); ow.type = 'triangle'; ow.frequency.value = 410; ow.start(); var win = chain(ow, 'lowpass', 1400, 0.7);
-      var ob = ctx.createOscillator(); ob.type = 'square'; ob.frequency.value = 1180; ob.start(); var bip = chain(ob, 'lowpass', 2600, 0.7);
-      audio = { ctx: ctx, o1: o1, o2: o2, eng: eng, rum: rum, til: til, bld: bld, win: win, ow: ow, bip: bip };
-    } catch (e) { audio = null; }
+    try { audio = buildSound(new AC()); } catch (e) { audio = null; }
+  }
+  function soundState(dt) {
+    var g = groomer, sm = !!CUR.snowmobile, sp = Math.abs(g.v) / (g.vMax || 5), thr = Math.abs(lastInp.throttle || 0);
+    var load = Math.min(1, (g.power || 0) + (sm ? 0 : 0.3 * Math.min(1, g.load || 0) * (sp > 0.02 ? 1 : 0)));
+    if (mouseHyd > 0) mouseHyd -= dt;
+    var hyd = !sm && (mouseHyd > 0 || Math.abs(lastInp.lift || 0) + Math.abs(lastInp.yaw || 0) + Math.abs(lastInp.tilt || 0) > 0.05);
+    var idle = sm ? 1800 : 850, top = sm ? 7600 : 2050;
+    var dem = sm ? Math.max(thr * 0.8, sp) : Math.max(thr * 0.72, sp * 0.8, load, g.tillerDown && !g.noTools ? 0.38 : 0, hyd ? 0.2 : 0);
+    var want = g.engineOn ? idle + (top - idle) * Math.min(1, dem) - (sm ? 0 : 110 * load * Math.max(0, 1 - sp)) : 0;
+    rpm += (want - rpm) * Math.min(1, dt * (want > rpm ? 2.6 : 1.5));
+    beepT += dt;
+    return { sm: sm, rpm: rpm, load: load, sp: sp, v: Math.abs(g.v), thr: thr, tiller: g.tillerDown && !g.noTools, push: (g.pushed || 0) * 6 + (g.overflow || 0) * 3, hyd: hyd,
+      winchOn: !!g.winch, winch: g.winchT / 45000, beep: g.v < -0.25 && !sm && g.engineOn && (beepT % 0.95) < 0.5, cab: camMode === 1 && !sm, vol: save.vol };
   }
   function updateAudio(dt) {
     if (!audio || audio.ctx.state !== 'running') return;
-    var g = groomer, t = audio.ctx.currentTime, sm = !!CUR.snowmobile, sp = Math.abs(g.v) / (g.vMax || 5);
-    var want = g.engineOn ? 0.22 + 0.78 * Math.max(Math.abs(lastInp.throttle || 0) * 0.75, sp * 0.8, Math.min(1, g.power)) : 0;
-    rpm += (want - rpm) * Math.min(1, dt * 3.5);
-    var f0 = sm ? 62 + 150 * rpm : 34 + 58 * rpm;
-    audio.o1.frequency.setTargetAtTime(f0, t, 0.05); audio.o2.frequency.setTargetAtTime(f0 * 0.5, t, 0.05);
-    audio.eng.f.frequency.setTargetAtTime((sm ? 500 : 260) + 900 * rpm, t, 0.08);
-    audio.eng.g.gain.setTargetAtTime(g.engineOn ? 0.16 + 0.22 * rpm : 0, t, 0.1);
-    audio.rum.g.gain.setTargetAtTime(g.engineOn ? 0.25 + 0.35 * rpm : 0, t, 0.1);
-    audio.til.g.gain.setTargetAtTime(g.tillerDown && !g.noTools && g.engineOn ? 0.05 + 0.16 * Math.min(1, sp * 1.5) : 0, t, 0.12);
-    audio.bld.g.gain.setTargetAtTime(Math.min(0.5, (g.pushed || 0) * 6 + (g.overflow || 0) * 3) * (sp > 0.02 ? 1 : 0), t, 0.1);
-    audio.win.g.gain.setTargetAtTime(g.winch && sp > 0.03 ? 0.03 + 0.07 * Math.min(1, g.winchT / 45000) : 0, t, 0.1);
-    audio.ow.frequency.setTargetAtTime(330 + 260 * sp, t, 0.1);
-    beepT += dt; var on = g.v < -0.25 && !sm && g.engineOn && (beepT % 0.8) < 0.38;
-    audio.bip.g.gain.setTargetAtTime(on ? 0.05 : 0, t, 0.008);
+    audio.set(soundState(dt), audio.ctx.currentTime);
   }
 
   // ---- Anzeigen am Bildschirmrand ------------------------------------------------
@@ -2894,6 +2995,12 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
     get game() { return game; }, get world() { return WORLD; }, get cur() { return CUR; }, get env() { return env; }, missions: MISSIONS,
     startGame: function (p, mi, ma) { startGame(p, mi, ma); }, finish: function () { finishMission(); }, setClock: function (h) { game.clock = h * 3600; setEnv(game.clock); setLights(env.day < 0.5); },
     setMachine: function (id) { setMachine(id); },
+    snd: function () { return soundState(0.016); },
+    soundTest: function (seq, dur) {
+      var oc = new OfflineAudioContext(1, Math.round(22050 * dur), 22050), S = buildSound(oc);
+      seq.forEach(function (q) { S.set(q.st, q.t); });
+      return oc.startRendering().then(function (buf) { var u = new Uint8Array(buf.getChannelData(0).buffer), s = '', i; for (i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return btoa(s); });
+    },
     mirror: function (side) {
       renderMirror(side); var w = 224, h = 320, buf = new Uint8Array(w * h * 4), cols = [], k, x, y;
       renderer.readRenderTargetPixels(side > 0 ? rtL : rtR, 0, 0, w, h, buf);
