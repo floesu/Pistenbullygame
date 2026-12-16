@@ -153,6 +153,7 @@ button,input,select{font:inherit;color:inherit}
 #fps{position:absolute;right:16px;bottom:8px;font:600 11px/1 var(--body);color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.6);pointer-events:none;z-index:5}
 .foot{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding-top:12px;border-top:1px solid var(--frost-edge)}
 body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:none}
+body.nohud #dash,body.nohud #keys,body.nohud #tune,body.nohud #mapp,body.nohud #job,body.nohud #pad,body.nohud #fps{display:none!important}
 #dash.notools .tool{display:none}
 .vol{display:inline-flex;align-items:center;gap:8px}.vol input{width:120px;accent-color:var(--pole)}
 .foot .grow{flex:1;font-size:12.5px;color:var(--ink-soft)}
@@ -291,6 +292,8 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
   <span><kbd>R</kbd> zur Garage schleppen</span>
   <span><kbd>Enter</kbd> Auftrag abgeben</span>
   <span><kbd>C</kbd> Kamera</span>
+  <span><kbd>X</kbd> freie Kamera</span>
+  <span><kbd>H</kbd> Anzeigen aus / ein</span>
   <span><kbd>M</kbd> Karte gross</span>
   <span><kbd>T</kbd> Tageszeit, <kbd>K</kbd> Wetter (freie Fahrt)</span>
   <span><kbd>N</kbd> Ton</span>
@@ -693,6 +696,7 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
         rec.m[k * 4] = this.groom[r]; rec.m[k * 4 + 1] = this.track[r]; rec.m[k * 4 + 2] = this.rough[r]; rec.m[k * 4 + 3] = this.dir[r];
       }
       this.cmod[b * nc + a] = 0;
+      if (this.onStore) this.onStore(key);            // Meldung nach aussen: diese Kachel hat sich geaendert (zum dauerhaften Sichern)
     }
   };
 
@@ -719,7 +723,7 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
   // Fenster neu um (x, z) aufbauen (Start, Sprung an einen anderen Ort)
   P.reset = function (x, z, clearStore) {
     var C = this.chunk, nc = this.N / C;
-    if (clearStore) this.store.clear(); else this.saveWindow();
+    if (clearStore === 'keep') { /* Speicher behalten, Fenster nicht zurueckschreiben */ } else if (clearStore) this.store.clear(); else this.saveWindow();
     this.gox = (Math.floor(Math.round(x / this.cell) / C) - nc / 2) * C;
     this.goz = (Math.floor(Math.round(z / this.cell) / C) - nc / 2) * C;
     for (var b = 0; b < nc; b++) for (var a = 0; a < nc; a++) { this._fillChunk(a, b); this.cmod[b * nc + a] = 0; }
@@ -1579,7 +1583,7 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
         if (!v) continue;
         var wx = Math.floor(((field.gox + ix) * CELL + HALF) / 2); if (wx < 0 || wx >= WK) continue;
         var k = wz * WK + wx; if (work[k] === v) continue;
-        work[k] = v; if (wx < wx0) wx0 = wx; if (wx > wx1) wx1 = wx; if (wz < wz0) wz0 = wz; if (wz > wz1) wz1 = wz;
+        work[k] = v; workDirty = true; if (wx < wx0) wx0 = wx; if (wx > wx1) wx1 = wx; if (wz < wz0) wz0 = wz; if (wz > wz1) wz1 = wz;
       }
     }
     if (wx1 >= wx0 && !pushRect(workTex, work, { x0: wx0, z0: wz0, x1: wx1, z1: wz1 }, gl.RED, gl.UNSIGNED_BYTE, WK)) workTex.needsUpdate = true;
@@ -1737,8 +1741,8 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
     computeSurface(); uploadSurface(); uploadMasks(); uploadOrtho(); refreshFar();
     shadeData.fill(255); shadeTex.needsUpdate = true; shadeWorld = null;
     work.fill(0); workTex.needsUpdate = true;
-    field.worldHalf = WORLD.half; field.store.clear();
-    buildWorldObjects(); buildMap(); treeAt = null;
+    field.worldHalf = WORLD.half;
+    buildWorldObjects(); buildMap(); treeAt = null; treeAtN = null;
   }
 
   // ---- Dorf und Huetten: ein Quader mit Schneedach pro Gebaeude ---------------
@@ -1849,6 +1853,7 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
     }
     var out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.BufferAttribute(pos, 3)); out.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); out.setAttribute('color', new THREE.BufferAttribute(col, 3)); out.setIndex(new THREE.BufferAttribute(idx, 1)); return out;
   }
+  var workDirty = false;
   var treeNear, treeFar, treeDet = [], treeAt = null, treeAtN = null, TN = 9000, TF = 44000, TD = 1300;
   function buildTrees() {
     var trunk = new THREE.CylinderGeometry(0.2, 0.28, 1.6, 6); trunk.translate(0, 0.6, 0); colored(trunk, function (x, y, z, c) { c[0] = 0.23; c[1] = 0.16; c[2] = 0.11; });
@@ -2192,10 +2197,21 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
   }
 
   // ---- Kamera ---------------------------------------------------------------
-  var CAMS = ['Verfolger', 'Kabine', 'Seite', 'Oben'], camMode = 0, orbYaw = 0, orbPitch = 0, zoom = 1, camSnap = true;
+  var CAMS = ['Verfolger', 'Kabine', 'Seite', 'Oben', 'Frei'], FREE = 4, fcPos = new THREE.Vector3(), fcYaw = 0, fcPitch = 0, fcSpeed = 15, camBefore = 0, camMode = 0, orbYaw = 0, orbPitch = 0, zoom = 1, camSnap = true;
   var cPos = new THREE.Vector3(), cTgt = new THREE.Vector3(), cUp = new THREE.Vector3(0, 1, 0), tmpV = new THREE.Vector3(), tmpW = new THREE.Vector3();
   function updateCamera(dt) {
     var g = groomer, s = Math.sin(g.heading), c = Math.cos(g.heading), a, d, el, px, py, pz, tx, ty, tz, ux = 0, uy = 1, uz = 0;
+    if (camMode === FREE) {                                                // freie Kamera: fliegen mit W A S D, Q/E runter/hoch, Umschalt schnell
+      var cp = Math.cos(fcPitch), fx = Math.sin(fcYaw) * cp, fy = Math.sin(fcPitch), fz = Math.cos(fcYaw) * cp, rx = -Math.cos(fcYaw), rz = Math.sin(fcYaw);
+      var mf = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), mr = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0), mu = (keys.KeyE || keys.Space ? 1 : 0) - (keys.KeyQ ? 1 : 0);
+      var sp = fcSpeed * (keys.ShiftLeft || keys.ShiftRight ? 5 : 1) * Math.min(dt, 0.1);
+      fcPos.x += (fx * mf + rx * mr) * sp; fcPos.y += (fy * mf + mu) * sp; fcPos.z += (fz * mf + rz * mr) * sp;
+      fcPos.x = Math.max(-HALF + 2, Math.min(HALF - 2, fcPos.x)); fcPos.z = Math.max(-HALF + 2, Math.min(HALF - 2, fcPos.z));
+      var fl = surfaceAt(fcPos.x, fcPos.z) + 0.6; if (fcPos.y < fl) fcPos.y = fl; if (fcPos.y > 4500) fcPos.y = 4500;
+      cam.position.copy(fcPos); cam.up.set(0, 1, 0); tmpW.set(fcPos.x + fx * 10, fcPos.y + fy * 10, fcPos.z + fz * 10); cam.lookAt(tmpW);
+      cPos.copy(fcPos); cTgt.copy(tmpW); cUp.set(0, 1, 0); camSnap = false;
+      return;
+    }
     if (camMode === 1) {
       if (CUR.snowmobile) { tmpV.set(0, 1.5, -0.35); tmpW.set(Math.sin(orbYaw) * 10, 0.9 - orbPitch * 8, -0.35 + Math.cos(orbYaw) * 10); }
       else { tmpV.set(0, 2.28, 1.12); tmpW.set(Math.sin(orbYaw) * 10, 1.0 - orbPitch * 8, 1.12 + Math.cos(orbYaw) * 10); }
@@ -2223,7 +2239,15 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
     var fl2 = surfaceAt(cPos.x, cPos.z) + 0.8; if (cPos.y < fl2) cPos.y = fl2;
     cam.position.copy(cPos); cam.up.copy(tmpV.copy(cUp).normalize()); cam.lookAt(cTgt);
   }
-  function nextCam() { camMode = (camMode + 1) % CAMS.length; orbYaw = 0; orbPitch = 0; zoom = 1; camSnap = true; $('b-cam').textContent = 'Kamera: ' + CAMS[camMode]; }
+  function setCam(mode) {
+    if (mode === FREE && camMode !== FREE) {                               // dort starten, wo die Kamera gerade ist, mit derselben Blickrichtung
+      camBefore = camMode; fcPos.copy(cam.position); cam.getWorldDirection(tmpV);
+      fcYaw = Math.atan2(tmpV.x, tmpV.z); fcPitch = Math.max(-1.45, Math.min(1.45, Math.asin(Math.max(-1, Math.min(1, tmpV.y)))));
+    }
+    camMode = mode; orbYaw = 0; orbPitch = 0; zoom = 1; camSnap = true; $('b-cam').textContent = 'Kamera: ' + CAMS[camMode];
+  }
+  function nextCam() { setCam((camMode + 1) % CAMS.length); }
+  function toggleFree() { setCam(camMode === FREE ? camBefore : FREE); if (camMode === FREE) say('Freie Kamera: W A S D fliegen, Q und E runter und hoch, Umschalt schnell, Maus ziehen zum Umsehen, Mausrad für das Tempo. X beendet.', 7); }
 
   // ---- Eingabe --------------------------------------------------------------
   var keys = {}, started = false;
@@ -2236,6 +2260,8 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
     if (e.repeat) return;
     if (e.code === 'KeyF') toggleTiller();
     else if (e.code === 'KeyC') nextCam();
+    else if (e.code === 'KeyX') toggleFree();
+    else if (e.code === 'KeyH') document.body.classList.toggle('nohud');
     else if (e.code === 'Digit1') setProfile('bisher');
     else if (e.code === 'Digit2') setProfile('northern');
   });
@@ -2263,12 +2289,17 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
         else g.bladeYaw = Math.max(-g.yawMax, Math.min(g.yawMax, g.bladeYaw - dx * 0.0025));
       }
     }
-    if (drag) { dx = e.clientX - drag.x; dy = e.clientY - drag.y; orbYaw -= dx * 0.006; orbPitch += dy * 0.004; orbPitch = Math.max(-0.35, Math.min(0.95, orbPitch)); drag.x = e.clientX; drag.y = e.clientY; }
+    if (drag && camMode === FREE) { dx = e.clientX - drag.x; dy = e.clientY - drag.y; fcYaw -= dx * 0.004; fcPitch = Math.max(-1.45, Math.min(1.45, fcPitch - dy * 0.004)); drag.x = e.clientX; drag.y = e.clientY; }
+    else if (drag) { dx = e.clientX - drag.x; dy = e.clientY - drag.y; orbYaw -= dx * 0.006; orbPitch += dy * 0.004; orbPitch = Math.max(-0.35, Math.min(0.95, orbPitch)); drag.x = e.clientX; drag.y = e.clientY; }
   });
   function endDrag(e) { if (e.button === 2) bladeDrag = null; else if (e.button === 0) drag = null; if (e.type !== 'pointerup') { drag = null; bladeDrag = null; } }
   canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
   canvas.addEventListener('pointercancel', function () { drag = null; });
-  canvas.addEventListener('wheel', function (e) { e.preventDefault(); zoom = Math.max(0.45, Math.min(16, zoom * (e.deltaY > 0 ? 1.1 : 0.91))); }, { passive: false });
+  canvas.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    if (camMode === FREE) { fcSpeed = Math.max(2, Math.min(250, fcSpeed * (e.deltaY > 0 ? 0.8 : 1.25))); say('Kameratempo ' + Math.round(fcSpeed * 3.6) + ' km/h', 1.5); return; }
+    zoom = Math.max(0.45, Math.min(16, zoom * (e.deltaY > 0 ? 1.1 : 0.91)));
+  }, { passive: false });
 
   // Gamepad / Joystick: linker Stick fahren, rechter Stick Schild, LB/RB neigen, A Fraese, Y Kamera
   var padPrev = {}, padName = '';
@@ -2298,10 +2329,11 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
   }
   function clamp1(v) { return v > 1 ? 1 : (v < -1 ? -1 : v); }
   function readInput() {
+    var fc = camMode === FREE;                                               // in der freien Kamera gehoeren W A S D, Q und E der Kamera
     var inp = {
-      throttle: (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), steer: (keys.KeyA ? 1 : 0) - (keys.KeyD ? 1 : 0),
+      throttle: fc ? 0 : (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), steer: fc ? 0 : (keys.KeyA ? 1 : 0) - (keys.KeyD ? 1 : 0),
       lift: (keys.ArrowUp ? 1 : 0) - (keys.ArrowDown ? 1 : 0), yaw: (keys.ArrowLeft ? 1 : 0) - (keys.ArrowRight ? 1 : 0),
-      tilt: (keys.KeyQ ? 1 : 0) - (keys.KeyE ? 1 : 0)
+      tilt: fc ? 0 : (keys.KeyQ ? 1 : 0) - (keys.KeyE ? 1 : 0)
     };
     readPad(inp);
     inp.throttle = clamp1(inp.throttle); inp.steer = clamp1(inp.steer); inp.lift = clamp1(inp.lift); inp.yaw = clamp1(inp.yaw); inp.tilt = clamp1(inp.tilt);
@@ -2416,7 +2448,7 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
   function resetSnow() {
     if (Math.abs(pendingFresh - settings.fresh) > 1e-6) { settings.fresh = pendingFresh; computeSurface(); uploadSurface(); refreshFar(); updateTrees(true); }
     work.fill(0); workTex.needsUpdate = true;
-    field.reset(groomer.x, groomer.z, true); groomer._init = false; groomer.v = 0;
+    field.reset(groomer.x, groomer.z, true); groomer._init = false; groomer.v = 0; snowWiped();
     for (var i = 0; i < PMAX; i++) pLife[i] = 0;
     camSnap = true; overAvg = 0;
   }
@@ -2765,9 +2797,11 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
   var placeBusy = null;
   function pickPlace(id) {
     game.sel.place = id; placeBusy = id; fillMenu();
-    return ensureWorld(id).then(function () {
+    return ensureWorld(id).then(function () { return loadSnow(id); }).then(function () {
       if (game.sel.place !== id) return;
-      if (!WORLD || WORLD.id !== id) { setWorld(id); fresh(); var s = startByName(WORLD.home) || GEO.starts[0]; jumpTo(s.x, s.z, s.a); field.reset(groomer.x, groomer.z, true); groomer._init = false; camSnap = true; }
+      if (!WORLD || WORLD.id !== id) { switchWorld(id); freshSettings(); var s = startByName(WORLD.home) || GEO.starts[0]; jumpTo(s.x, s.z, s.a); field.reset(groomer.x, groomer.z, 'keep'); groomer._init = false; camSnap = true; }
+      else if (snowState(id).fresh) { field.reset(groomer.x, groomer.z, 'keep'); groomer._init = false; }
+      snowState(id).fresh = false;
       if (!MISSIONS[id]) MISSIONS[id] = autoMissions();
       placeBusy = null; game.placeErr = null; fillMenu();
     }, function (e) { placeBusy = null; game.placeErr = 'Das Gelände konnte nicht geladen werden (' + e.message + ').'; fillMenu(); });
@@ -2900,30 +2934,109 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
   // ---- Spielablauf ---------------------------------------------------------------
   function show(id, on) { $(id).classList.toggle('show', !!on); }
   function setMode(m) {
+    if (m !== 'play' && game.mode === 'play' && curSnow) { field.saveWindow(); persist(); }
     game.mode = m;
     show('menu', m === 'menu'); show('pause', m === 'pause'); show('garage', m === 'garage'); show('result', m === 'result');
     keys = {};
     if (audio) { if (m === 'play' && save.sound) audio.ctx.resume(); else audio.ctx.suspend(); }
     if (m === 'play') canvas.focus();
   }
-  function fresh() {
+  function freshSettings() {
     if (Math.abs(pendingFresh - settings.fresh) > 1e-6) { settings.fresh = pendingFresh; computeSurface(); uploadSurface(); refreshFar(); }
-    work.fill(0); workTex.needsUpdate = true; field.store.clear(); treeAt = null;
+    treeAt = null; treeAtN = null;
   }
+  // ---- Schnee und Spuren bleiben je Gebiet erhalten ----------------------------------
+  // Jedes Gebiet hat seinen eigenen Kachelspeicher. Geaenderte Kacheln gehen einzeln in die Browser-Datenbank (IndexedDB),
+  // die Uebersichtskarte der bearbeiteten Flaechen gepackt dazu. Tank und Uhr werden nicht gesichert.
+  var SNOW = {}, curSnow = null, dbP = null, saveTick = 0, CHB = 32 * 32;
+  function snowState(id) { return SNOW[id] || (SNOW[id] = { id: id, store: new Map(), dirty: new Set(), gone: new Set(), work: null, wipe: false, loaded: false, loading: null, fresh: false }); }
+  function openDb() {
+    return dbP || (dbP = new Promise(function (res) {
+      try {
+        var rq = indexedDB.open('pistendienst-schnee', 1);
+        rq.onupgradeneeded = function () { rq.result.createObjectStore('chunk'); rq.result.createObjectStore('work'); };
+        rq.onsuccess = function () { res(rq.result); }; rq.onerror = function () { res(null); }; rq.onblocked = function () { res(null); };
+      } catch (e) { res(null); }
+    }));
+  }
+  function attachSnow(id) { var st = snowState(id); curSnow = st; field.store = st.store; field.onStore = function (key) { if (curSnow) { curSnow.dirty.add(key); curSnow.gone.delete(key); } }; }
+  function leaveSnow() { if (!curSnow) return; field.saveWindow(); if (workDirty || curSnow.work) curSnow.work = work.slice(); persist(); }
+  function switchWorld(id) {
+    if (WORLD && WORLD.id === id) return;
+    leaveSnow(); setWorld(id); attachSnow(id);
+    if (curSnow.work) { work.set(curSnow.work); workTex.needsUpdate = true; }
+    workDirty = false;
+  }
+  function packChunk(r) { var u = new Uint8Array(CHB * 8); u.set(new Uint8Array(r.p.buffer, r.p.byteOffset, CHB * 2), 0); u.set(new Uint8Array(r.l.buffer, r.l.byteOffset, CHB * 2), CHB * 2); u.set(r.m, CHB * 4); return u.buffer; }
+  function unpackChunk(buf) { if (!buf || buf.byteLength !== CHB * 8) return null; var b = buf.slice(0); return { p: new Uint16Array(b, 0, CHB), l: new Uint16Array(b, CHB * 2, CHB), m: new Uint8Array(b, CHB * 4, CHB * 4) }; }
+  function gz(u8, un) { return new Response(new Blob([u8]).stream().pipeThrough(un ? new DecompressionStream('gzip') : new CompressionStream('gzip'))).arrayBuffer(); }
+  function rq(r) { return new Promise(function (res) { r.onsuccess = function () { res(r.result); }; r.onerror = function () { res(null); }; }); }
+  // Gesicherten Schnee eines Gebiets einlesen (einmal je Gebiet)
+  function loadSnow(id) {
+    var st = snowState(id); if (st.loaded) return Promise.resolve(); if (st.loading) return st.loading;
+    st.loading = openDb().then(function (db) {
+      if (!db) { st.loaded = true; return; }
+      var tx = db.transaction(['chunk', 'work'], 'readonly'), range = IDBKeyRange.bound(id + ':', id + ':￿');
+      return Promise.all([rq(tx.objectStore('chunk').getAllKeys(range)), rq(tx.objectStore('chunk').getAll(range)), rq(tx.objectStore('work').get(id))]).then(function (a) {
+        var keys = a[0] || [], vals = a[1] || [], n = 0;
+        for (var i = 0; i < keys.length; i++) { var k = +String(keys[i]).slice(id.length + 1), rec = unpackChunk(vals[i]); if (rec && !st.store.has(k) && !st.gone.has(k)) { st.store.set(k, rec); n++; } }
+        st.loaded = true; st.fresh = n > 0;
+        var w = a[2]; if (!w || !w.gz || typeof DecompressionStream === 'undefined') return;
+        return gz(new Uint8Array(w.gz), true).then(function (buf) { if (buf.byteLength !== work.length) return; st.work = new Uint8Array(buf); if (curSnow === st) { var cur = work; for (var j = 0; j < cur.length; j++) if (!cur[j] && st.work[j]) cur[j] = st.work[j]; workTex.needsUpdate = true; } }, function () {});
+      });
+    }).catch(function () { st.loaded = true; });
+    return st.loading;
+  }
+  // Geaendertes in die Datenbank schreiben
+  function persist() {
+    var st = curSnow; if (!st) return Promise.resolve(false);
+    var keys = Array.from(st.dirty), gone = Array.from(st.gone), wipe = st.wipe, wd = workDirty; st.dirty.clear(); st.gone.clear(); st.wipe = false; workDirty = false;
+    if (!keys.length && !gone.length && !wipe && !wd) return Promise.resolve(true);
+    var recs = keys.map(function (k) { var r = st.store.get(k); return r ? packChunk(r) : null; }), wcopy = wd ? work.slice() : null;
+    return openDb().then(function (db) {
+      if (!db) return false;
+      return new Promise(function (res) {
+        var tx = db.transaction(['chunk', 'work'], 'readwrite'), cs = tx.objectStore('chunk');
+        if (wipe) { cs.delete(IDBKeyRange.bound(st.id + ':', st.id + ':￿')); tx.objectStore('work').delete(st.id); }
+        for (var i = 0; i < gone.length; i++) cs.delete(st.id + ':' + gone[i]);
+        for (i = 0; i < keys.length; i++) if (recs[i]) cs.put(recs[i], st.id + ':' + keys[i]);
+        tx.oncomplete = function () { res(true); }; tx.onerror = tx.onabort = function () { res(false); };
+      }).then(function (ok) {
+        if (!wcopy || typeof CompressionStream === 'undefined') return ok;
+        return gz(wcopy, false).then(function (buf) { return new Promise(function (res) { var tx = db.transaction('work', 'readwrite'); tx.objectStore('work').put({ gz: buf }, st.id); tx.oncomplete = function () { res(ok); }; tx.onerror = tx.onabort = function () { res(false); }; }); }, function () { return ok; });
+      });
+    }).catch(function () { return false; });
+  }
+  function snowWiped() { if (!curSnow) return; curSnow.dirty.clear(); curSnow.gone.clear(); curSnow.work = null; curSnow.wipe = true; workDirty = false; persist(); }
+  // Fuer einen Auftrag bekommt das markierte Stueck frischen Schnee, sonst waere es schon erledigt
+  function freshAround(x, z, rad) {
+    var cs = field.cell * field.chunk, a0 = Math.floor((x - rad) / cs), a1 = Math.floor((x + rad) / cs), b0 = Math.floor((z - rad) / cs), b1 = Math.floor((z + rad) / cs);
+    for (var b = b0; b <= b1; b++) for (var a = a0; a <= a1; a++) { var k = field._key(a, b); if (field.store.delete(k) && curSnow) { curSnow.dirty.delete(k); curSnow.gone.add(k); } }
+    // auch in der Uebersicht der bearbeiteten Flaechen (2-m-Raster) wieder unberuehrt, und zwar genau ueber den geloeschten Kacheln
+    var wx0 = Math.max(0, Math.floor((a0 * cs + HALF) / 2)), wx1 = Math.min(WK - 1, Math.ceil(((a1 + 1) * cs + HALF) / 2)), wz0 = Math.max(0, Math.floor((b0 * cs + HALF) / 2)), wz1 = Math.min(WK - 1, Math.ceil(((b1 + 1) * cs + HALF) / 2));
+    for (var wz = wz0; wz <= wz1; wz++) work.fill(0, wz * WK + wx0, wz * WK + wx1 + 1);
+    workDirty = true; workTex.needsUpdate = true;
+  }
+  function freshMission(ms) {
+    ms.secs.forEach(function (s) { for (var i = 0; i < s.xz.length; i += 2) freshAround(s.xz[i], s.xz[i + 1], 4); });
+    if (ms.jump) freshAround(ms.jump.x, ms.jump.z, 26);
+  }
+  window.addEventListener('pagehide', function () { if (curSnow && field) { field.saveWindow(); persist(); } });
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden' && curSnow && field) { field.saveWindow(); persist(); } });
   function startGame(place, missionId, machineId) {
     var def = missionById(place, missionId);
     if (!WORLDS[place] && place === 'ueb') WORLDS[place] = makePractice();
     if (!WORLDS[place]) return;
-    setWorld(place); fresh();
+    switchWorld(place); freshSettings(); field.saveWindow();
     if (!MISSIONS[place]) MISSIONS[place] = autoMissions();
     def = missionById(place, missionId);
     game.place = place; game.free = !!def.free; game.km = 0; game.towed = 0;
     setMachine(machineId);
     var sp;
     if (def.free) { clearMission(); var s = startByName(WORLD.home) || GEO.starts[0]; sp = { x: s.x, z: s.z, a: s.a }; game.clock = 14 * 3600; game.due = 0; }
-    else { var ms = buildMission(def); sp = ms.spawn; game.clock = def.from * 3600; game.due = (def.from + def.hours) * 3600; }
+    else { var ms = buildMission(def); freshMission(ms); sp = ms.spawn; game.clock = def.from * 3600; game.due = (def.from + def.hours) * 3600; }
     game.tank = CUR.tank; game.fuel = CUR.tank; groomer.engineOn = true; groomer.winch = null; game.anchor = null;
-    jumpTo(sp.x, sp.z, sp.a); field.reset(groomer.x, groomer.z, true); groomer._init = false;
+    jumpTo(sp.x, sp.z, sp.a); field.reset(groomer.x, groomer.z, 'keep'); groomer._init = false;
     groomer.bladeLift = 0.3; groomer.tillerDown = false;
     setEnv(game.clock); setWeather(def.weather || 'klar'); setLights(env.day < 0.5 || weather.kind !== 'klar');
     if (game.mission) updateCoverage(true);
@@ -2995,6 +3108,7 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
   function gameTick(dt) {
     if (game.msgT > 0) game.msgT -= dt;
     if (game.mode !== 'play') return;
+    saveTick += dt; if (saveTick > 20) { saveTick = 0; field.saveWindow(); persist(); }                   // Schnee alle 20 Sekunden sichern
     if (++gTick % 6) return;
     setEnv(game.clock);
     game.nearGar = Math.abs(groomer.v) < 2.5 ? nearestOf(WORLD.gar, groomer.x, groomer.z, 32) : null;
@@ -3037,7 +3151,7 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
       card(el, d.name, meta, d.free ? '' : (best ? 'Note ' + best.toFixed(1) : 'offen'), d.id === sel.mission, function () { sel.mission = d.id; if (d.machine) sel.machine = d.machine; fillMenu(); });
     });
     fillMachines('m-machines', sel.machine, function (id) { sel.machine = id; fillMenu(); });
-    $('m-save').textContent = saveOk ? 'Bestnoten und die letzte Maschine werden in diesem Browser gespeichert.' + (save.jobs ? ' Bisher ' + save.jobs + (save.jobs === 1 ? ' Auftrag, ' : ' Aufträge, ') + save.km.toFixed(1).replace('.', ',') + ' km.' : '') : 'Speichern ist in diesem Browser nicht möglich. Bestnoten gelten nur bis zum Schliessen der Seite.';
+    $('m-save').textContent = saveOk ? 'Bestnoten, Einstellungen sowie Schnee und Spuren jedes Gebiets werden auf diesem Gerät gespeichert.' + (save.jobs ? ' Bisher ' + save.jobs + (save.jobs === 1 ? ' Auftrag, ' : ' Aufträge, ') + save.km.toFixed(1).replace('.', ',') + ' km.' : '') : 'Speichern ist in diesem Browser nicht möglich. Bestnoten gelten nur bis zum Schliessen der Seite.';
     $('m-gfx').value = String(save.gfx); $('m-gpu').textContent = gpuText();
     $('m-sound').checked = save.sound; $('p-sound').checked = save.sound; $('m-vol').value = Math.round(save.vol * 100); $('p-vol').value = Math.round(save.vol * 100);
   }
@@ -3330,7 +3444,7 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
     fpsN++; fpsT += dt; if (fpsT >= 1) { fpsNow = Math.round(fpsN / fpsT); fpsN = 0; fpsT = 0; $('fps').textContent = fpsNow + ' Bilder/s'; }
   }
   function start() {
-    applyTuning(); setProfile('northern'); loadSave(); applyGfx(save.gfx);
+    applyTuning(); setProfile('northern'); loadSave(); applyGfx(save.gfx); attachSnow(WORLD.id);
     game.sel.place = save.place; game.sel.machine = machineById(save.machine).id;
     var s0 = startByName('Trübsee') || GEO.starts[0];
     CUR = machineById(game.sel.machine);
@@ -3348,6 +3462,10 @@ body.cab #dash,body.cab #keys,body.cab #tune,body.cab #mapp:not(.big){display:no
   }
   // Zum Ausprobieren in der Konsole und fuer Tests
   window.__sandbox = {
+    inp: function () { return readInput(); },
+    cam: function () { return { mode: CAMS[camMode], pos: [+cam.position.x.toFixed(2), +cam.position.y.toFixed(2), +cam.position.z.toFixed(2)], yaw: +fcYaw.toFixed(3), pitch: +fcPitch.toFixed(3), speed: fcSpeed, nohud: document.body.classList.contains('nohud') }; }, camStep: function (dt, n) { for (var i = 0; i < (n || 1); i++) updateCamera(dt); },
+    snowSave: function () { field.saveWindow(); return persist(); }, snowInfo: function () { return { id: curSnow && curSnow.id, chunks: field.store.size, dirty: curSnow ? curSnow.dirty.size : -1, loaded: curSnow && curSnow.loaded, work: work.reduce(function (a, v) { return a + (v ? 1 : 0); }, 0) }; },
+    marks: function (x, z, r) { var n = 0, g = 0, t = 0; for (var dz = -r; dz <= r; dz += 0.4) for (var dx = -r; dx <= r; dx += 0.4) { var ix = Math.round(field.toGX(x + dx)), iz = Math.round(field.toGZ(z + dz)); if (ix < 0 || iz < 0 || ix >= N || iz >= N) continue; n++; if (field.groom[iz * N + ix]) g++; if (field.track[iz * N + ix]) t++; } return { n: n, groom: g, track: t }; },
     shadow: function () { var S = sunLight.shadow; return { on: shU.uSOn.value, map: S.map ? S.map.width : 0, R: SHR, cast: sunLight.castShadow, glows: glows.length, det: treeDet.map(function (t) { return t.count; }), near: treeNear.count, far: treeFar.count }; },
     gfx: function (l) { applyGfx(l); return { ratio: renderer.getPixelRatio(), w: canvas.width, h: canvas.height, gpu: gpuText(), icon: drawIcon().length }; },
     ready: false, inB: function (x, z) { return inBuilding(x, z, 3); }, get field() { return field; }, get groomer() { return groomer; }, get geo() { return GEO; },
